@@ -17,4 +17,5 @@ __pycache__/
 
 # personal notes
 record.md
-psi_adk/
+.adk/
+psi_adk/.adk/
