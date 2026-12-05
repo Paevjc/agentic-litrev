@@ -76,13 +76,16 @@ def save_question(node_input):
 # notebook: place = llm([extract system, qns]).strip()
 extractor = llm_node(
     "extractor",
-    "Extract the Singapore place the user is asking about. Reply with only the place name.",
+    "Extract the specific Singapore place the user is asking about. "
+    "Reply with only the place name. If no specific place is mentioned, reply NONE.",
     output_key="place",                                    # reply saved to state["place"]
 )
 
 # notebook: cands = geocode(place); listing = ...
 def find_candidates(qns, place):                           # params filled from state by name
     place = place.strip()
+    if place.upper() in ("NONE", "SINGAPORE", ""):          # guardrail: no specific place -> fail closed
+        raise ValueError(f"No specific place in question: {qns!r}")
     cands = geocode(place)                                 # raises ValueError if OneMap finds nothing
     listing = "\n".join(f"{i}: {c['name']} | {c['address']}" for i, c in enumerate(cands))
     return Event(state={"place": place, "cands": cands},
@@ -96,6 +99,7 @@ picker = llm_node(
     "A result matches if it IS that place, or is a building or location INSIDE that place "
     "(e.g. for a town or district, any location in that town counts). "
     "A result does NOT match if it only shares part of the name but is a different place. "
+    "Judge by the ADDRESS, not the name: a building that belongs to the organisation but is at a different address does not count. "
     "Reply with only the number of the first matching result, or -1 if none match.",
     output_key="pick",
 )
@@ -118,6 +122,7 @@ verifier = llm_node(
     "Reply YES if the resolved location is the place the user asked about, or is a building or location INSIDE it "
     "(e.g. any location in a town counts for that town). "
     "Reply NO if it is a different place, even if the name is similar (e.g. NTUC instead of NTU), or is in a different area. "
+    "Judge by the ADDRESS, not the name: a building that belongs to the organisation but is at a different address does not count. "
     "Start with YES or NO, then a short reason.",
     output_key="verdict",
 )
