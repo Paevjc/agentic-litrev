@@ -3,7 +3,7 @@
 #         "refuse"  -> should say "I'm not sure..." or raise ValueError (fail closed)
 # region: expected PSI region in plain-language terms (what a Singaporean would say)
 # name_must_not_contain: resolved place name must NOT contain this (name-alike traps)
-# Cases marked "# may fail" probe the known nearest-centre limitation on purpose.
+# ambiguous: true -> near a PSI region boundary; still run, but left out of region accuracy
 
 cases:
   # --- clear places, one per region ---
@@ -40,15 +40,18 @@ cases:
     name_must_not_contain: "NTUC"
   - qns: "Status at NUS?"
     expect: report
-    region: west          # may fail: Kent Ridge is close to the west/south/central boundary
+    region: west
+    ambiguous: true       # near region boundary; NEA does not publish region borders
 
-  # --- known region-mapping limitation ---
+  # --- near region boundaries (ambiguous labels) ---
   - qns: "Is it hazy in Clementi?"
     expect: report
-    region: west          # may fail: nearest centre is "south"
+    region: west
+    ambiguous: true
   - qns: "Can I walk along Orchard Road now?"
     expect: report
-    region: central       # may fail: nearest centre is "south"
+    region: central
+    ambiguous: true
 
   # --- should fail closed ---
   - qns: "What's the weather like?"

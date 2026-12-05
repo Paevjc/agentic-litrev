@@ -1,10 +1,12 @@
-"""Deterministic tools, copied from main.ipynb with no logic changes.
+"""Deterministic tools, kept in step with main.ipynb (same logic, including OneMap auth and 429 backoff).
 
 ADK doesn't change plain Python: fetching data, geocoding, PSI bands and the
 recommendation rules stay exactly as in the notebook. Only the LLM steps and
 the orchestration (answer()) are translated, in agent.py.
 """
 import math
+import os
+import time
 from pathlib import Path
 
 import requests
@@ -16,9 +18,14 @@ with open(CONFIG_PATH, "r") as f:
 
 
 # notebook cell: get_data
-def get_data(url, **params):
-    resp = requests.get(url, params=params, headers={"User-Agent": config["http"]["user_agent"]},
-                        timeout=config["http"]["timeout"])
+def get_data(url, headers=None, **params):
+    for attempt in range(3):
+        resp = requests.get(url, params=params,
+                            headers={"User-Agent": config["http"]["user_agent"], **(headers or {})},
+                            timeout=config["http"]["timeout"])
+        if resp.status_code != 429:
+            break
+        time.sleep(2 ** attempt)   # 429 Too Many Requests: wait 1s, 2s, 4s before retrying
     resp.raise_for_status()
     return resp.json()
 
@@ -41,9 +48,30 @@ def fetch_pm25() -> tuple[str, dict]:
 REGION_CENTRES = {r: tuple(c) for r, c in config["region_centres"].items()}
 REGIONS = list(REGION_CENTRES)
 
+# notebook cell: onemap_token
+_onemap = {"token": None}   # cached, so we log in once per session, not once per search
+
+def onemap_token(refresh=False):
+    if _onemap["token"] is None or refresh:
+        resp = requests.post(config["urls"]["onemap_token"],
+                             json={"email": os.environ["ONEMAP_EMAIL"],
+                                   "password": os.environ["ONEMAP_PASSWORD"]},
+                             timeout=config["http"]["timeout"])
+        resp.raise_for_status()
+        _onemap["token"] = resp.json()["access_token"]
+    return _onemap["token"]
+
 def geocode(place: str, n: int=config["agent"]["n_candidates"]) -> list[dict]:
     """Top-n OneMap matches for a Singapore place: [{name, address, lat, lon}, ...]."""
-    results = get_data(config["urls"]["onemap"], searchVal=place, returnGeom="Y", getAddrDetails="Y", pageNum=1)["results"]
+    params = dict(searchVal=place, returnGeom="Y", getAddrDetails="Y", pageNum=1)
+    try:
+        data = get_data(config["urls"]["onemap"], headers={"Authorization": onemap_token()}, **params)
+    except requests.HTTPError as e:
+        if e.response.status_code != 401:
+            raise
+        # token expired mid-session: get a new one and retry once
+        data = get_data(config["urls"]["onemap"], headers={"Authorization": onemap_token(refresh=True)}, **params)
+    results = data["results"]
     if not results:
         raise ValueError(f"No location found for {place!r}")
     return [{"name": r["SEARCHVAL"], "address": r["ADDRESS"], "lat": float(r["LATITUDE"]), "lon": float(r["LONGITUDE"])}

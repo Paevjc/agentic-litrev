@@ -12,10 +12,15 @@ __pycache__/
 # secrets
 .env
 
+# agent memory written at runtime
+episodes.json
+
 # virtualenv
 .ag/
 
 # personal notes
 record.md
+
+# ADK session store
 .adk/
 psi_adk/.adk/
