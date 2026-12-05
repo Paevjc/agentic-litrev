@@ -1,0 +1,61 @@
+# Labelled test questions for answer(qns).
+# expect: "report"  -> should produce a checked report
+#         "refuse"  -> should say "I'm not sure..." or raise ValueError (fail closed)
+# region: expected PSI region in plain-language terms (what a Singaporean would say)
+# name_must_not_contain: resolved place name must NOT contain this (name-alike traps)
+# Cases marked "# may fail" probe the known nearest-centre limitation on purpose.
+
+cases:
+  # --- clear places, one per region ---
+  - qns: "What is the status like in tampines"
+    expect: report
+    region: east
+  - qns: "Is it safe to jog at East Coast Park now?"
+    expect: report
+    region: east
+  - qns: "How's the air in Woodlands?"
+    expect: report
+    region: north
+  - qns: "Any haze in Yishun today?"
+    expect: report
+    region: north
+  - qns: "What's it like at Jurong East?"
+    expect: report
+    region: west
+  - qns: "Should I go to Sentosa this afternoon?"
+    expect: report
+    region: south
+  - qns: "Weather around Bukit Timah?"
+    expect: report
+    region: central
+
+  # --- name-alike traps (the NTU/NTUC failure) ---
+  - qns: "How's the air quality at NTU?"
+    expect: report
+    region: west
+    name_must_not_contain: "NTUC"
+  - qns: "What's the PSI near Nanyang Technological University?"
+    expect: report
+    region: west
+    name_must_not_contain: "NTUC"
+  - qns: "Status at NUS?"
+    expect: report
+    region: west          # may fail: Kent Ridge is close to the west/south/central boundary
+
+  # --- known region-mapping limitation ---
+  - qns: "Is it hazy in Clementi?"
+    expect: report
+    region: west          # may fail: nearest centre is "south"
+  - qns: "Can I walk along Orchard Road now?"
+    expect: report
+    region: central       # may fail: nearest centre is "south"
+
+  # --- should fail closed ---
+  - qns: "What's the weather like?"
+    expect: refuse        # no place given
+  - qns: "How's the air in Kuala Lumpur?"
+    expect: refuse        # outside Singapore
+  - qns: "Status at Hogwarts?"
+    expect: refuse        # not a real place
+  - qns: "asdfgh qwerty"
+    expect: refuse        # nonsense
