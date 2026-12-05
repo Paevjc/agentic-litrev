@@ -52,7 +52,7 @@ qns ─► answer(qns)
 |---|---|---|
 | Extract the place name | LLM, then **code check** | Understanding free text suits an LLM; code refuses if no specific place was named |
 | Find candidate locations | OneMap API | The map is the source of truth for locations, not the model |
-| Pick a candidate | LLM, then **code check** | The reply must be an integer in range, or it is rejected |
+| Pick a candidate | LLM, then **code check** | The model replies in JSON with a reason and an index; malformed JSON or an out-of-range index is rejected |
 | Verify the pick | A separate LLM call | Independent second check by address; on NO, the agent says "I'm not sure" instead of guessing |
 | Readings, bands, recommendation | **Code only** | NEA thresholds are deterministic; the LLM never touches the numbers |
 | Write the report | LLM | Turns facts into readable text |
@@ -99,31 +99,54 @@ An injected-error test (PSI replaced with 999) confirms that the checker catches
 
 ## Evaluation
 
-`eval_cases.yaml` holds 16 labelled questions: clear places in every region, name-alike traps (NTU vs NTUC), places outside Singapore, nonsense, and a question with no place. The last cell of `main.ipynb` runs them all.
+`eval_cases.yaml` holds 16 labelled questions: clear places in every region, name-alike traps (NTU vs NTUC), places near region boundaries, places outside Singapore, nonsense, and a question with no place. Each case states what *should* happen:
+
+```yaml
+- qns: "How's the air quality at NTU?"
+  expect: report               # report | refuse
+  region: west                 # PSI region the report should use
+  name_must_not_contain: "NTUC" # name-alike trap
+```
+
+### How the eval works
+
+The last cell of `main.ipynb` runs every question through the same four steps as `answer()`, but records what happened at each one instead of stopping at the first problem. Each run ends in one of four outcomes:
+
+| Outcome | Meaning |
+|---|---|
+| `report` | Passed every step and produced a checked report |
+| `refuse` | Failed closed: no place found, no candidate matched, or the verifier said NO |
+| `check_failed` | The writer couldn't pass `check_report()` within `max_tries` |
+| `error` | Any other exception (HTTP 401/429, network). Recorded rather than hidden |
+
+A case passes if the outcome matches `expect`, the region is right (for `report` cases), and the resolved name doesn't contain the trap text. To count report drafts without changing the pipeline, the cell temporarily wraps `write_report` with a counter and restores it afterwards.
+
+### Results
 
 | Metric | Baseline (5 Dec 2026) | After guardrails 3–5 |
 |---|---|---|
-| Outcome accuracy (report vs. correctly refused) | 9 / 16 | TODO |
-| Region accuracy (unambiguous cases) | TODO | TODO |
-| Report passed the checker on first draft | 6 / 6 | TODO |
+| Outcome accuracy (report vs. correctly refused) | 9 / 16 | 16 / 16 |
+| Region accuracy (cases expected to report) | 7 / 12 | 8 / 12 |
+| Report passed the checker on first draft | 6 / 6 | 12 / 12 |
 
 The baseline run is what surfaced failures 3, 4 and 5.
 
 **How to read these numbers**
-- **Region labels.** NEA doesn't publish the boundaries of its five PSI regions. Three cases near region edges (Clementi, Orchard Road, NUS) are marked `ambiguous` and left out of region accuracy, so they don't count as failures against labels that are only my assumptions.
+- **Outcome failures.** All 7 baseline outcome failures ended in an exception (`error`), not in a wrong report. Two of them had already resolved to the wrong place before failing: "What's the weather like?" (failure 3) and the NTU cases (failure 4).
+- **Region failures.** All 5 wrong regions were mapped to `south`. Two are the NTU cases (failure 4, a real agent error). The other three, NUS, Clementi and Orchard Road, sit near region boundaries, where the coarse `nearest_region()` mapping is known to be weak (see *Not production-ready yet*). They are kept in the score on purpose: NEA doesn't publish region boundaries, so the labels are my best judgement, but leaving out the cases the agent gets wrong would flatter the number.
 - **First-draft pass.** The report writer passed on the first draft in every eval run, so the rewrite loop has not been needed in practice. It is covered by the injected-error test above.
 
 ---
 
 ## Monitoring
 
-Each LLM call is labelled by step (`extractor`, `picker`, `verifier`, `writer`) and logs its token count. That gives a trace of which steps ran, how many rewrites happened, and roughly what each question cost. Errors are raised with context (`ReportCheckError` carries the problems found and the last draft), never swallowed.
+Every LLM call is labelled by step (`extractor`, `picker`, `verifier`, `writer`) and recorded in `llm_log` with its prompt, reply and token counts. `show_context("picker")` prints exactly what one step saw and answered, which is how failures 1, 3 and 4 were diagnosed. Errors are raised with context (`ReportCheckError` carries the problems found and the last draft), never swallowed.
 
 ## Not production-ready yet
 
 - **Coarse region mapping.** `nearest_region()` uses straight-line distance to five region centres. A better approach is a planning-area → PSI-region table, using OneMap's planning-area lookup.
 - **Missing readings stop the run.** A failed API call fails the whole report. Production would return a partial report that clearly marks the missing reading.
-- **Logs are printed, not stored.** There is no persistent trace, dashboard or alerting.
+- **Logs live in memory.** `llm_log` is cleared with the kernel; there is no persistent trace, dashboard or alerting.
 - **Small eval.** 16 cases is a regression test, not a benchmark.
 - **Notebook, not a service.** The logic lives in `main.ipynb`.
 
@@ -132,9 +155,16 @@ Each LLM call is labelled by step (`extractor`, `picker`, `verifier`, `writer`) 
 ## Run it
 
 ```bash
-pip install openai python-dotenv requests pyyaml
+pip install -r requirements.txt
 cp .env.example .env    # fill in Azure OpenAI and OneMap values
 jupyter notebook main.ipynb
+```
+
+The same pipeline is also ported to a Google ADK graph workflow:
+
+```bash
+python -m psi_adk.run "What is the status like in tampines"   # terminal, prints every step
+adk web                                                        # browser UI, pick psi_adk
 ```
 
 `.env` needs:
@@ -146,8 +176,10 @@ jupyter notebook main.ipynb
 | File | What it is |
 |---|---|
 | `main.ipynb` | The agent: tools, place resolution, report writing and checking, and the eval cell |
+| `psi_adk/` | The same pipeline as a Google ADK `Workflow`: each LLM call is a node, guardrails are function nodes, and the retry loop is a route back to the writer |
 | `config.yaml` | API URLs, region centres, NEA bands, timeouts, retry limits |
 | `eval_cases.yaml` | Labelled test questions |
+| `requirements.txt` | Direct dependencies only |
 | `.env.example` | The environment variables required |
 
 Built during a hands-on review of agentic workflows: memory types, tool calling and guardrails. Only procedural memory (the report instructions) is used in this pipeline.
