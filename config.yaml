@@ -1,9 +1,10 @@
 # configuration file for paths and hyperparameters
 seed: 42
 paths:
-  load_dotenv: "c:\\Users\\jeriel\\Desktop\\Projects\\agentic-litrev\\.env"
+  load_dotenv: ".env"
 
 urls:
+  onemap_token: "https://www.onemap.gov.sg/api/auth/post/getToken"
   temperature: "https://api-open.data.gov.sg/v2/real-time/api/air-temperature"
   psi: "https://api-open.data.gov.sg/v2/real-time/api/psi"
   pm25: "https://api-open.data.gov.sg/v2/real-time/api/pm25"
